@@ -52,10 +52,16 @@
 <div class="card">
   <p class="label">Куда отправить</p>
   <div class="seg" id="mode">
-    <button data-v="test" class="on">Пробно (только Telegram)</button>
-    <button data-v="public">YouTube публично</button>
-    <button data-v="private">YouTube закрыто</button>
+    <button data-v="none" class="on">Пробно (в Telegram)</button>
+    <button data-v="youtube">YouTube</button>
+    <button data-v="youtube_tiktok">YouTube + TikTok</button>
   </div>
+  <p class="label" style="margin-top:12px">На YouTube</p>
+  <div class="seg" id="privacy">
+    <button data-v="public" class="on">Публично</button>
+    <button data-v="private">Закрыто</button>
+  </div>
+  <p class="small" style="margin:8px 0 0">Пакет из нескольких видео на YouTube всегда закрытый — время выхода ставите в Studio. TikTok — в черновики, подпись придёт в Telegram.</p>
 </div>
 
 <div class="card">
@@ -100,7 +106,7 @@ function seg(id) {
   });
   return () => el.querySelector(".on").dataset.v;
 }
-const mode = seg("#mode"), questions = seg("#questions");
+const mode = seg("#mode"), privacy = seg("#privacy"), questions = seg("#questions");
 
 function status(text, cls) { const s = $("#status"); s.textContent = text; s.className = cls || ""; }
 
@@ -118,9 +124,7 @@ function showSetup() { $("#setup").hidden = !!token; }
 async function start(category) {
   if (!token) { showSetup(); status("Сначала вставьте ключ GitHub.", "err"); return; }
   const m = mode(), count = $("#count").value;
-  const inputs = { category, count, questions: questions(), privacy: m === "private" ? "private" : "public",
-                   upload: m === "test" ? "none" : "youtube" };
-  if (m === "public" && count !== "1") inputs.privacy = "private";
+  const inputs = { category, count, questions: questions(), privacy: count === "1" ? privacy() : "private", upload: m };
   document.querySelectorAll(".topics button").forEach(b => b.disabled = true);
   status("Запускаю…");
   try {
