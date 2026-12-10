@@ -35,6 +35,11 @@
   .run a { color:var(--accent); text-decoration:none; white-space:nowrap; }
   .small { font-size:13px; color:var(--muted); }
   .prog { margin:4px 0 12px; }
+  .lim { display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--line); font-size:15px; color:var(--text); }
+  .lim:first-child { border-top:0; }
+  .warn { color:#ffb020; font-weight:700; }
+  .err { display:block; margin-top:6px; color:#ffb4b4; font-size:14px; line-height:1.35; }
+  .topics button small { display:block; font-size:13px; font-weight:400; opacity:.9; margin-top:4px; }
   .bar { height:14px; border-radius:7px; background:#0c1530; border:1px solid var(--line); overflow:hidden; }
   .bar > i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--accent),#ffb020); transition:width .8s; }
   .prog .small { margin-top:6px; display:flex; justify-content:space-between; }
@@ -86,6 +91,11 @@
 </div>
 <p id="status"></p>
 
+<div class="card" style="margin-top:14px" id="limits">
+  <p class="label">Запасы</p>
+  <div id="limitsBody" class="small">—</div>
+</div>
+
 <div class="card" style="margin-top:14px">
   <div class="row" style="justify-content:space-between"><p class="label" style="margin:0">Последние запуски</p>
     <button class="link" id="refresh" style="flex:0">обновить</button></div>
@@ -136,7 +146,9 @@ async function start(category) {
     await gh("/actions/workflows/" + WORKFLOW + "/dispatches", { method:"POST", body: JSON.stringify({ ref:"main", inputs }) });
     status("✅ Запущено: " + NAMES[category] + (count !== "1" ? ", " + count + " видео" : "") +
            ". Готовое видео придёт в Telegram.", "ok");
-    setTimeout(loadRuns, 4000);
+    waitUntil = Date.now() + 120000;  // ждём, пока GitHub покажет новый запуск
+    $("#progress").innerHTML = `<div class="prog"><div class="bar"><i style="width:2%"></i></div><div class="small"><span>⏳ Ставлю в очередь…</span><span></span></div></div>`;
+    setTimeout(loadRuns, 3000);
   } catch (e) { status(e.message, "err"); }
   setTimeout(() => document.querySelectorAll(".topics button").forEach(b => b.disabled = false), 5000);
 }
@@ -147,7 +159,7 @@ const STEP_TEXT = { "Set up job":"Запуск сервера", "Run actions/che
   "Шрифты":"Подготовка", "Библиотеки":"Подготовка", "Кэш озвучки":"Подготовка", "Вход в TikTok":"Подготовка",
   "Сделать видео":"Озвучка, видео и загрузка", "Видео для скачивания":"Сохраняю видео",
   "Сохранить обновлённый вход TikTok":"Завершение", "Запомнить использованные вопросы":"Завершение" };
-let progTimer = null;
+let progTimer = null, waitUntil = 0, lastActive = false;
 async function showProgress(run) {
   const box = $("#progress");
   if (!run) { box.innerHTML = ""; return; }
@@ -176,27 +188,83 @@ async function showProgress(run) {
 async function loadRuns() {
   if (!token) return;
   try {
-    const d = await gh("/actions/runs?per_page=6");
+    const d = await gh("/actions/workflows/" + WORKFLOW + "/runs?per_page=6");
     $("#runs").innerHTML = d.workflow_runs.map(r => {
       const t = new Date(r.created_at).toLocaleString("ru-RU", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
       const st = r.status !== "completed" ? STATES[r.status] || r.status
                : r.conclusion === "success" ? "✅ готово" : "❌ ошибка";
       const UP = { none:"пробно", youtube:"YouTube", youtube_tiktok:"YouTube + TikTok" };
       const title = (r.display_title || "").split(" · ").map(x => NAMES[x] || UP[x] || x).join(", ");
-      return `<div class="run"><span>${t} · ${st}<br><span class="small">${title.includes("видео") ? title : ""}</span></span><a href="${r.html_url}" target="_blank" rel="noopener">подробнее</a></div>`;
+      const failed = r.status === "completed" && r.conclusion !== "success";
+      const more = failed
+        ? `<button class="link" data-err="${r.run_number}" data-url="${r.html_url}" style="color:var(--accent)">подробнее</button>`
+        : `<a href="${r.html_url}" target="_blank" rel="noopener">подробнее</a>`;
+      return `<div class="run"><span>${t} · ${st}<br><span class="small">${title.includes("видео") ? title : ""}</span>` +
+             `<span class="err small" id="err-${r.run_number}" hidden></span></span>${more}</div>`;
     }).join("") || "Пока не было запусков.";
     const active = d.workflow_runs.find(r => r.status !== "completed");
-    await showProgress(active);
+    if (active) waitUntil = 0;
+    if (active || Date.now() > waitUntil) await showProgress(active);
+    if (lastActive && !active) loadLimits();  // запуск закончился — обновить запасы
+    lastActive = !!active;
     clearTimeout(progTimer);
-    if (active) progTimer = setTimeout(loadRuns, 5000);
+    if (active || Date.now() < waitUntil) progTimer = setTimeout(loadRuns, 5000);
   } catch (e) { $("#runs").textContent = e.message; }
 }
 
+const LABELS = {};
+document.querySelectorAll(".topics button").forEach(b => { LABELS[b.dataset.c] = b.textContent; });
+async function loadLimits() {
+  if (!token) return;
+  const body = $("#limitsBody");
+  try {
+    const r = await fetch(API + "/contents/data/status.json?t=" + Date.now(), { headers: { "Accept":"application/vnd.github.raw+json",
+      "Authorization":"Bearer " + token, "X-GitHub-Api-Version":"2022-11-28" } });
+    if (r.status === 403 || r.status === 404) {
+      body.innerHTML = "Чтобы видеть запасы, дайте ключу GitHub доступ «Contents: Read-only» (Настройки ключа → Repository permissions).";
+      return;
+    }
+    const st = await r.json();
+    const az = st.azure || { used:0, limit:500000 };
+    const left = Math.max(0, az.limit - az.used), perVideo = 1000;
+    const azWarn = left < 50000 ? ' class="warn"' : "";
+    let html = `<div class="lim"><span>🎙 Озвучка Azure (${az.month})</span><span${azWarn}>осталось ${(left/1000).toFixed(0)} тыс. симв. ≈ ${Math.floor(left/perVideo)} видео</span></div>`;
+    for (const [k, n] of Object.entries(st.videos_left || {})) {
+      const inf = n >= (st.cap || 99) || k === "math";
+      const txt = inf ? "∞" : n;
+      const warn = !inf && n < 5;
+      html += `<div class="lim"><span>${LABELS[k] || k}</span><span${warn ? ' class="warn"' : ""}>${warn ? "⚠ " : ""}новых вопросов на ${txt} видео</span></div>`;
+      const btn = document.querySelector(`.topics button[data-c="${k}"]`);
+      if (btn) btn.innerHTML = `${LABELS[k]}<small>${warn ? "⚠ " : ""}осталось: ${txt}</small>`;
+    }
+    const upd = new Date(st.updated).toLocaleString("ru-RU", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
+    body.innerHTML = html + `<p class="small" style="margin:8px 0 0">Обновлено ${upd} · для ${st.questions_count} вопросов в тесте</p>`;
+  } catch (e) { body.textContent = "Не удалось загрузить запасы: " + e.message; }
+}
+
 document.querySelectorAll(".topics button").forEach(b => b.addEventListener("click", () => start(b.dataset.c)));
-$("#saveToken").onclick = () => { token = $("#token").value.trim(); localStorage.setItem("erudit_token", token); showSetup(); loadRuns(); status("Ключ сохранён.", "ok"); };
+$("#saveToken").onclick = () => { token = $("#token").value.trim(); localStorage.setItem("erudit_token", token); showSetup(); loadRuns(); loadLimits(); status("Ключ сохранён.", "ok"); };
 $("#forget").onclick = () => { localStorage.removeItem("erudit_token"); token = ""; showSetup(); status("Ключ удалён с этого устройства."); };
-$("#refresh").onclick = loadRuns;
-showSetup(); loadRuns();
+$("#refresh").onclick = () => { loadRuns(); loadLimits(); };
+$("#runs").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-err]");
+  if (!b) return;
+  const box = document.getElementById("err-" + b.dataset.err);
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.textContent = "Загружаю…";
+  let msgs = null;
+  try {
+    const r = await fetch(API + "/contents/data/errors.json?t=" + Date.now(), { headers: { "Accept":"application/vnd.github.raw+json",
+      "Authorization":"Bearer " + token, "X-GitHub-Api-Version":"2022-11-28" } });
+    if (r.ok) msgs = (await r.json())[b.dataset.err];
+    else if (r.status === 403 || r.status === 404) { box.innerHTML = "Дайте ключу доступ «Contents: Read-only», чтобы видеть причину здесь. "; }
+  } catch (err) { /* ниже — ссылка */ }
+  if (msgs && msgs.length) box.innerHTML = msgs.map(m => "⚠ " + m.replace(/[<>&]/g, c => ({ "<":"&lt;", ">":"&gt;", "&":"&amp;" })[c])).join("<br>") + "<br>";
+  else if (box.textContent === "Загружаю…") box.innerHTML = "Причина не записана. ";
+  box.innerHTML += `<a href="${b.dataset.url}" target="_blank" rel="noopener" style="color:var(--accent)">Журнал в GitHub</a>`;
+});
+showSetup(); loadRuns(); loadLimits();
 </script>
 </body>
 </html>
