@@ -50,7 +50,7 @@
 </head>
 <body>
 <h1>🧠 <span>Эрудит</span> — пульт</h1>
-<p class="sub">Нажмите тему — видео соберётся в облаке за 5–10 минут и придёт в Telegram.</p>
+<p class="sub">Нажмите тему — видео соберётся в облаке за 2–5 минут и загрузится на YouTube и в TikTok.</p>
 
 <div class="card" id="setup" hidden>
   <p class="label">Первый запуск: вставьте ключ доступа GitHub (он хранится только на этом телефоне).</p>
@@ -59,13 +59,7 @@
 </div>
 
 <div class="card">
-  <p class="label">Куда отправить</p>
-  <div class="seg" id="mode">
-    <button data-v="none" class="on">Пробно (в Telegram)</button>
-    <button data-v="youtube">YouTube</button>
-    <button data-v="youtube_tiktok">YouTube + TikTok</button>
-  </div>
-  <p class="label" style="margin-top:12px">На YouTube</p>
+  <p class="label">На YouTube</p>
   <div class="seg" id="privacy">
     <button data-v="public" class="on">Публично</button>
     <button data-v="private">Закрыто</button>
@@ -121,7 +115,7 @@ function seg(id) {
   });
   return () => el.querySelector(".on").dataset.v;
 }
-const mode = seg("#mode"), privacy = seg("#privacy"), questions = seg("#questions");
+const privacy = seg("#privacy"), questions = seg("#questions");
 
 function status(text, cls) { const s = $("#status"); s.textContent = text; s.className = cls || ""; }
 
@@ -138,14 +132,14 @@ function showSetup() { $("#setup").hidden = !!token; }
 
 async function start(category) {
   if (!token) { showSetup(); status("Сначала вставьте ключ GitHub.", "err"); return; }
-  const m = mode(), count = $("#count").value;
+  const m = "youtube_tiktok", count = $("#count").value;
   const inputs = { category, count, questions: questions(), privacy: count === "1" ? privacy() : "private", upload: m };
   document.querySelectorAll(".topics button").forEach(b => b.disabled = true);
   status("Запускаю…");
   try {
     await gh("/actions/workflows/" + WORKFLOW + "/dispatches", { method:"POST", body: JSON.stringify({ ref:"main", inputs }) });
     status("✅ Запущено: " + NAMES[category] + (count !== "1" ? ", " + count + " видео" : "") +
-           ". Готовое видео придёт в Telegram.", "ok");
+           ". Видео загрузится на YouTube и в TikTok, подпись для TikTok придёт в Telegram.", "ok");
     waitUntil = Date.now() + 120000;  // ждём, пока GitHub покажет новый запуск
     $("#progress").innerHTML = `<div class="prog"><div class="bar"><i style="width:2%"></i></div><div class="small"><span>⏳ Ставлю в очередь…</span><span></span></div></div>`;
     setTimeout(loadRuns, 3000);
