@@ -24,6 +24,7 @@
   .topics button { padding:20px 8px; border-radius:16px; border:0; font:inherit; font-size:18px; font-weight:700; color:#fff; }
   .t-erudition { background:#2456c7; } .t-math { background:#7a3fc2; } .t-logic { background:#1f8a70; } .t-history { background:#b5622a; }
   .t-auto { background:#33406e; grid-column:span 2; }
+  .t-words { background:#147a8a; grid-column:span 2; } .t-story { background:#8a3b2a; grid-column:span 2; }
   .topics button:disabled { opacity:.5; }
   select, input { width:100%; padding:11px; border-radius:12px; border:1px solid var(--line); background:#0c1530; color:var(--text); font:inherit; }
   .row { display:flex; gap:10px; align-items:center; }
@@ -83,6 +84,19 @@
   <button class="t-history" data-c="history">🏛 История</button>
   <button class="t-auto" data-c="auto">🔀 Авто (чередовать темы)</button>
 </div>
+
+<div class="card" style="margin-top:14px">
+  <p class="label">Новые форматы</p>
+  <div class="topics">
+    <button class="t-words" id="words">🔤 Угадай слово<small>буквы открываются по одной · Shorts</small></button>
+  </div>
+  <p class="label" style="margin-top:12px">📖 История — длинный рассказ 8–15 минут, горизонтально, только YouTube</p>
+  <input id="topic" placeholder="Тема, например: Сталинградская битва (пусто — следующий готовый)">
+  <div class="topics" style="margin-top:10px">
+    <button class="t-story" id="story">📖 Сделать рассказ<small>собирается 20–40 минут</small></button>
+  </div>
+  <p class="small" style="margin:8px 0 0">Рассказы пишет нейросеть — даты и цифры лучше проверить: первые выпуски ставьте «Закрыто».</p>
+</div>
 <p id="status"></p>
 
 <div class="card" style="margin-top:14px" id="limits">
@@ -102,8 +116,9 @@
 </details>
 
 <script>
-const REPO = "UlanKira/erudit-cloud", WORKFLOW = "video.yml", API = "https://api.github.com/repos/" + REPO;
-const NAMES = { erudition:"Эрудиция", math:"Математика", logic:"Логика", history:"История", auto:"Авто" };
+const REPO = "UlanKira/erudit-cloud", WORKFLOW = "video.yml", SPECIAL = "special.yml", API = "https://api.github.com/repos/" + REPO;
+const NAMES = { erudition:"Эрудиция", math:"Математика", logic:"Логика", history:"История", auto:"Авто",
+  words:"Угадай слово", story:"Рассказ", "по списку":"следующий готовый", public:"публично", private:"закрыто" };
 const $ = s => document.querySelector(s);
 let token = localStorage.getItem("erudit_token") || "";
 
@@ -147,6 +162,22 @@ async function start(category) {
   setTimeout(() => document.querySelectorAll(".topics button").forEach(b => b.disabled = false), 5000);
 }
 
+async function startSpecial(kind) {
+  if (!token) { showSetup(); status("Сначала вставьте ключ GitHub.", "err"); return; }
+  const topic = kind === "story" ? $("#topic").value.trim() : "";
+  const inputs = { kind, topic, privacy: privacy(), upload: "yes" };
+  document.querySelectorAll(".topics button").forEach(b => b.disabled = true);
+  status("Запускаю…");
+  try {
+    await gh("/actions/workflows/" + SPECIAL + "/dispatches", { method:"POST", body: JSON.stringify({ ref:"main", inputs }) });
+    status("✅ Запущено: " + (kind === "story" ? "рассказ" + (topic ? " «" + topic + "»" : "") + ". Будет готов через 20–40 минут, только YouTube."
+                                               : "«Угадай слово». Видео загрузится на YouTube и в TikTok."), "ok");
+    waitUntil = Date.now() + 120000;
+    setTimeout(loadRuns, 3000);
+  } catch (e) { status(e.message, "err"); }
+  setTimeout(() => document.querySelectorAll(".topics button").forEach(b => b.disabled = false), 5000);
+}
+
 const STATES = { queued:"⏳ в очереди", in_progress:"⚙️ делается", completed:"" };
 // этапы запуска на GitHub и их доля в общей полосе
 const STEP_TEXT = { "Set up job":"Запуск сервера", "Run actions/checkout@v4":"Запуск сервера", "Run actions/setup-python@v5":"Подготовка",
@@ -171,7 +202,8 @@ async function showProgress(run) {
         // видео: ~2,5 мин на ролик; полоса растёт от 15 % до 92 %
         const n = Number((run.display_title || "").match(/\d+/) || 1) || 1;
         const t = (Date.now() - new Date(make.started_at)) / 1000;
-        pct = 15 + 77 * Math.min(1, t / (150 * n));
+        const est = (run.display_title || "").startsWith("story") ? 1800 : (run.display_title || "").startsWith("words") ? 200 : 150 * n;
+        pct = 15 + 77 * Math.min(1, t / est);
       } else if (make && make.status === "completed") pct = 95;
       else pct = 3 + 12 * steps.filter(s => s.status === "completed").length / Math.max(1, steps.indexOf(make));
     }
@@ -182,7 +214,10 @@ async function showProgress(run) {
 async function loadRuns() {
   if (!token) return;
   try {
-    const d = await gh("/actions/workflows/" + WORKFLOW + "/runs?per_page=6");
+    const [d1, d2] = await Promise.all([gh("/actions/workflows/" + WORKFLOW + "/runs?per_page=6"),
+      gh("/actions/workflows/" + SPECIAL + "/runs?per_page=6").catch(() => ({ workflow_runs: [] }))]);
+    const d = { workflow_runs: d1.workflow_runs.concat(d2.workflow_runs.map(r => ({ ...r, special: true })))
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 8) };
     $("#runs").innerHTML = d.workflow_runs.map(r => {
       const t = new Date(r.created_at).toLocaleString("ru-RU", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
       const st = r.status !== "completed" ? STATES[r.status] || r.status
@@ -190,11 +225,12 @@ async function loadRuns() {
       const UP = { none:"пробно", youtube:"YouTube", youtube_tiktok:"YouTube + TikTok" };
       const title = (r.display_title || "").split(" · ").map(x => NAMES[x] || UP[x] || x).join(", ");
       const failed = r.status === "completed" && r.conclusion !== "success";
+      const key = (r.special ? "s" : "") + r.run_number;
       const more = failed
-        ? `<button class="link" data-err="${r.run_number}" data-url="${r.html_url}" style="color:var(--accent)">подробнее</button>`
+        ? `<button class="link" data-err="${key}" data-url="${r.html_url}" style="color:var(--accent)">подробнее</button>`
         : `<a href="${r.html_url}" target="_blank" rel="noopener">подробнее</a>`;
-      return `<div class="run"><span>${t} · ${st}<br><span class="small">${title.includes("видео") ? title : ""}</span>` +
-             `<span class="err small" id="err-${r.run_number}" hidden></span></span>${more}</div>`;
+      return `<div class="run"><span>${t} · ${st}<br><span class="small">${title.includes("видео") || r.special ? title : ""}</span>` +
+             `<span class="err small" id="err-${key}" hidden></span></span>${more}</div>`;
     }).join("") || "Пока не было запусков.";
     const active = d.workflow_runs.find(r => r.status !== "completed");
     if (active) waitUntil = 0;
@@ -207,7 +243,7 @@ async function loadRuns() {
 }
 
 const LABELS = {};
-document.querySelectorAll(".topics button").forEach(b => { LABELS[b.dataset.c] = b.textContent; });
+document.querySelectorAll(".topics button[data-c]").forEach(b => { LABELS[b.dataset.c] = b.textContent; });
 async function loadLimits() {
   if (!token) return;
   const body = $("#limitsBody");
@@ -236,7 +272,9 @@ async function loadLimits() {
   } catch (e) { body.textContent = "Не удалось загрузить запасы: " + e.message; }
 }
 
-document.querySelectorAll(".topics button").forEach(b => b.addEventListener("click", () => start(b.dataset.c)));
+document.querySelectorAll(".topics button[data-c]").forEach(b => b.addEventListener("click", () => start(b.dataset.c)));
+$("#words").onclick = () => startSpecial("words");
+$("#story").onclick = () => startSpecial("story");
 $("#saveToken").onclick = () => { token = $("#token").value.trim(); localStorage.setItem("erudit_token", token); showSetup(); loadRuns(); loadLimits(); status("Ключ сохранён.", "ok"); };
 $("#forget").onclick = () => { localStorage.removeItem("erudit_token"); token = ""; showSetup(); status("Ключ удалён с этого устройства."); };
 $("#refresh").onclick = () => { loadRuns(); loadLimits(); };
