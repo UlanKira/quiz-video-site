@@ -23,6 +23,7 @@
   .topics { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   .topics button { padding:20px 8px; border-radius:16px; border:0; font:inherit; font-size:18px; font-weight:700; color:#fff; }
   .t-erudition { background:#2456c7; } .t-math { background:#7a3fc2; } .t-logic { background:#1f8a70; } .t-history { background:#b5622a; }
+  .t-main { grid-column:span 2; font-size:22px; padding:24px 8px; }
   .t-auto { background:#33406e; grid-column:span 2; }
   .t-words { background:#147a8a; grid-column:span 2; } .t-story { background:#8a3b2a; grid-column:span 2; }
   .topics button:disabled { opacity:.5; }
@@ -51,7 +52,7 @@
 </head>
 <body>
 <h1>🧠 <span>Эрудит</span> — пульт</h1>
-<p class="sub">Нажмите тему — видео соберётся в облаке за 2–5 минут и загрузится на YouTube и в TikTok.</p>
+<p class="sub">Нажмите «Создать» — тест на эрудицию (10 вопросов) соберётся в облаке за 2–5 минут и загрузится на YouTube и в TikTok.</p>
 
 <div class="card" id="setup" hidden>
   <p class="label">Первый запуск: вставьте ключ доступа GitHub (он хранится только на этом телефоне).</p>
@@ -69,20 +70,12 @@
 </div>
 
 <div class="card">
-  <div class="row">
-    <div><p class="label">Вопросов</p>
-      <div class="seg" id="questions"><button data-v="10" class="on">10</button><button data-v="6">6</button></div></div>
-    <div><p class="label">Сколько видео</p>
-      <select id="count"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
-  </div>
+  <p class="label">Сколько видео</p>
+  <select id="count"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
 </div>
 
 <div class="topics">
-  <button class="t-erudition" data-c="erudition">🌍 Эрудиция</button>
-  <button class="t-math" data-c="math">➗ Математика</button>
-  <button class="t-logic" data-c="logic">🧩 Логика</button>
-  <button class="t-history" data-c="history">🏛 История</button>
-  <button class="t-auto" data-c="auto">🔀 Авто (чередовать темы)</button>
+  <button class="t-erudition t-main" id="create" data-c="erudition">🌍 Создать</button>
 </div>
 
 <div class="card" style="margin-top:14px">
@@ -130,7 +123,7 @@ function seg(id) {
   });
   return () => el.querySelector(".on").dataset.v;
 }
-const privacy = seg("#privacy"), questions = seg("#questions");
+const privacy = seg("#privacy");
 
 function status(text, cls) { const s = $("#status"); s.textContent = text; s.className = cls || ""; }
 
@@ -145,15 +138,16 @@ async function gh(path, opts = {}) {
 
 function showSetup() { $("#setup").hidden = !!token; }
 
-async function start(category) {
+async function start() {
+  const category = "erudition";  // темы убраны: всегда тест на эрудицию, 10 вопросов
   if (!token) { showSetup(); status("Сначала вставьте ключ GitHub.", "err"); return; }
   const m = "youtube_tiktok", count = $("#count").value;
-  const inputs = { category, count, questions: questions(), privacy: count === "1" ? privacy() : "private", upload: m };
+  const inputs = { category, count, questions: "10", privacy: count === "1" ? privacy() : "private", upload: m };
   document.querySelectorAll(".topics button").forEach(b => b.disabled = true);
   status("Запускаю…");
   try {
     await gh("/actions/workflows/" + WORKFLOW + "/dispatches", { method:"POST", body: JSON.stringify({ ref:"main", inputs }) });
-    status("✅ Запущено: " + NAMES[category] + (count !== "1" ? ", " + count + " видео" : "") +
+    status("✅ Запущено: " + count + " видео" +
            ". Видео загрузится на YouTube и в TikTok, подпись для TikTok придёт в Telegram.", "ok");
     waitUntil = Date.now() + 120000;  // ждём, пока GitHub покажет новый запуск
     $("#progress").innerHTML = `<div class="prog"><div class="bar"><i style="width:2%"></i></div><div class="small"><span>⏳ Ставлю в очередь…</span><span></span></div></div>`;
@@ -243,7 +237,8 @@ async function loadRuns() {
 }
 
 const LABELS = {};
-document.querySelectorAll(".topics button[data-c]").forEach(b => { LABELS[b.dataset.c] = b.textContent; });
+const LABELS_FIXED = { erudition:"🌍 Эрудиция" };
+Object.assign(LABELS, LABELS_FIXED);
 async function loadLimits() {
   if (!token) return;
   const body = $("#limitsBody");
@@ -259,20 +254,19 @@ async function loadLimits() {
     const left = Math.max(0, az.limit - az.used), perVideo = 1000;
     const azWarn = left < 50000 ? ' class="warn"' : "";
     let html = `<div class="lim"><span>🎙 Озвучка Azure (${az.month})</span><span${azWarn}>осталось ${(left/1000).toFixed(0)} тыс. симв. ≈ ${Math.floor(left/perVideo)} видео</span></div>`;
-    for (const [k, n] of Object.entries(st.videos_left || {})) {
+    for (const [k, n] of Object.entries(st.videos_left || {}).filter(([k]) => k === "erudition")) {
       const inf = n >= (st.cap || 99) || k === "math";
       const txt = inf ? "∞" : n;
       const warn = !inf && n < 5;
       html += `<div class="lim"><span>${LABELS[k] || k}</span><span${warn ? ' class="warn"' : ""}>${warn ? "⚠ " : ""}новых вопросов на ${txt} видео</span></div>`;
-      const btn = document.querySelector(`.topics button[data-c="${k}"]`);
-      if (btn) btn.innerHTML = `${LABELS[k]}<small>${warn ? "⚠ " : ""}осталось: ${txt}</small>`;
+      $("#create").innerHTML = `🌍 Создать<small>${warn ? "⚠ " : ""}вопросов хватит на ${txt} видео</small>`;
     }
     const upd = new Date(st.updated).toLocaleString("ru-RU", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
     body.innerHTML = html + `<p class="small" style="margin:8px 0 0">Обновлено ${upd} · для ${st.questions_count} вопросов в тесте</p>`;
   } catch (e) { body.textContent = "Не удалось загрузить запасы: " + e.message; }
 }
 
-document.querySelectorAll(".topics button[data-c]").forEach(b => b.addEventListener("click", () => start(b.dataset.c)));
+$("#create").onclick = () => start();
 $("#words").onclick = () => startSpecial("words");
 $("#story").onclick = () => startSpecial("story");
 $("#saveToken").onclick = () => { token = $("#token").value.trim(); localStorage.setItem("erudit_token", token); showSetup(); loadRuns(); loadLimits(); status("Ключ сохранён.", "ok"); };
