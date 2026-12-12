@@ -186,7 +186,9 @@ async function showProgress(run) {
   const started = new Date(run.run_started_at || run.created_at);
   const min = Math.floor((Date.now() - started) / 60000), sec = Math.floor((Date.now() - started) / 1000) % 60;
   try {
-    const j = (await gh("/actions/runs/" + run.id + "/jobs")).jobs[0];
+    // в video.yml два задания: короткое «check» и основное «make» — берём основное
+    const jobs = (await gh("/actions/runs/" + run.id + "/jobs")).jobs || [];
+    const j = jobs.find(x => x.name === "make") || jobs.find(x => x.status !== "completed") || jobs[jobs.length - 1];
     if (j && j.steps && j.steps.length) {
       const steps = j.steps.filter(s => !s.name.startsWith("Post ") && s.name !== "Complete job");
       const make = steps.find(s => s.name === "Сделать видео");
@@ -199,7 +201,7 @@ async function showProgress(run) {
         const est = (run.display_title || "").startsWith("story") ? 1800 : (run.display_title || "").startsWith("words") ? 200 : 150 * n;
         pct = 15 + 77 * Math.min(1, t / est);
       } else if (make && make.status === "completed") pct = 95;
-      else pct = 3 + 12 * steps.filter(s => s.status === "completed").length / Math.max(1, steps.indexOf(make));
+      else pct = 3 + 12 * Math.min(1, steps.filter(s => s.status === "completed").length / Math.max(1, make ? steps.indexOf(make) : steps.length));
     }
   } catch (e) { /* покажем хотя бы время */ }
   box.innerHTML = `<div class="prog"><div class="bar"><i style="width:${pct.toFixed(0)}%"></i></div>
